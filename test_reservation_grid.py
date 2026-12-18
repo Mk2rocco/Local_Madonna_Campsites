@@ -69,6 +69,17 @@ class GridTests(unittest.TestCase):
         self.assertIn(('101', 'reserved'), sites)
         self.assertIn(('401', 'reserved'), sites)
 
+    def test_picnic_grid_requests_target_date(self):
+        with patch('reservation_grid.requests.get') as get:
+            get.side_effect = [Mock(text=GRID), Mock(text=GRID)]
+            load_grids('https://example.com/grid',
+                       {'park_idno': '12', 'StartDate': '12/19/2026'},
+                       timeout=8, headers={})
+        camping, day_use = (c.kwargs['params'] for c in get.call_args_list)
+        self.assertNotIn('first_arrive_date', camping)
+        self.assertEqual(day_use['first_arrive_date'], '12/19/2026')
+        self.assertEqual(day_use['last_arrive_date'], '12/19/2026')
+
     def test_request_parameters(self):
         for module in [local, group]:
             query = parse_qs(urlparse(module.build_url(datetime(2026, 11, 14))).query)
