@@ -41,10 +41,12 @@ GREEN = _ink(5)   # the site's green chevron accent
 PALETTE: Sequence[Tuple[int, int, int]] = (BLACK, WHITE, YELLOW, RED, BLUE, GREEN)
 
 HEADER_H = int(os.getenv("HEADER_H", "50"))
+SHOW_LOGO = os.getenv("SHOW_LOGO", "1").strip().lower() not in {"0", "false", "no", "off"}
 ACCENT_H = 3
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _FONT_DIR = os.path.join(_HERE, "fonts")
+_LOGO_PATH = os.path.join(_HERE, "assets", "parks_badge.png")
 _FALLBACK = {
     "regular": ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/Library/Fonts/Arial.ttf"),
     "bold": ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/Library/Fonts/Arial Bold.ttf"),
@@ -83,6 +85,24 @@ def drawer(img: Image.Image) -> ImageDraw.ImageDraw:
     return draw
 
 
+@lru_cache(maxsize=4)
+def _logo(height: int) -> Optional[Image.Image]:
+    """The County Parks badge (assets/parks_badge.png), scaled to ``height``."""
+    try:
+        badge = Image.open(_LOGO_PATH).convert("RGBA")
+    except OSError:
+        return None
+    width = max(1, round(badge.width * height / badge.height))
+    badge = badge.resize((width, height), Image.LANCZOS)
+    # Snap the artwork to the inks on its own (over white) with a hard edge, so
+    # the rim doesn't blend with the navy band into stray red pixels.
+    flat = Image.new("RGB", badge.size, WHITE)
+    flat.paste(badge, (0, 0), badge)
+    flat = flat.quantize(palette=_palette_image(), dither=Image.Dither.NONE).convert("RGBA")
+    flat.putalpha(badge.getchannel("A").point(lambda a: 255 if a >= 128 else 0))
+    return flat
+
+
 def fit_text(draw: ImageDraw.ImageDraw, face, text: str, max_w: float) -> str:
     text = (text or "").strip()
     if max_w <= 0 or not text:
@@ -109,6 +129,11 @@ def draw_header(draw: ImageDraw.ImageDraw, width: int, title: str, *,
     draw.rectangle([0, 0, width, HEADER_H - 1], fill=BLUE)
     draw.rectangle([0, HEADER_H, width, HEADER_H + ACCENT_H - 1], fill=GREEN)
     mid = HEADER_H // 2 + 1
+    badge = _logo(HEADER_H - 6) if SHOW_LOGO else None
+    canvas = getattr(draw, "_image", None)  # the image this ImageDraw paints on
+    if badge is not None and canvas is not None:
+        canvas.paste(badge, (safe_left, 3), badge)
+        safe_left += badge.width + 10
     detail_face = font(19, "semibold")
     detail_w = 0
     if detail:

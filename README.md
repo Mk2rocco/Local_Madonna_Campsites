@@ -117,6 +117,7 @@ Pi build:
 | `INKY_SATURATION` | Passed to `inky.set_image(..., saturation=…)` | `0.7` |
 | `INKY_ROTATE` | Rotate 0 or 180 degrees before sending to the panel | `0` |
 | `INKY_BORDER` | Border colour (`white`, `black`, etc.) or `none` | `white` |
+| `SHOW_LOGO` | Show the County Parks badge in the header band (`0` hides it) | `1` |
 | `COLOR_MODE` | `spectra` for the colour theme, `mono` for the original 1-bit output (TRMNL) | `spectra` |
 
 The networking and layout related environment variables from the TRMNL build
@@ -132,7 +133,9 @@ Every screen shares `theme.py`, styled after the
 [Santa Clara County Parks website](https://parks.santaclaracounty.gov): a navy
 band with a white Lora serif title, a green accent line, blue Lora headings and
 Open Sans body text (both fonts are bundled in `fonts/` under the SIL Open Font
-License). Vacant shows in green, Closed in red, and the NWS area in the bottom
+License). The County Parks badge sits at the left of the band
+(`assets/parks_badge.png`, rendered from `assets/parks_badge.svg`, the badge
+part of the logo on the Parks site); set `SHOW_LOGO=0` to hide it. Vacant shows in green, Closed in red, and the NWS area in the bottom
 right turns into a red badge whenever an advisory is active (yellow if the NWS
 check failed).
 
