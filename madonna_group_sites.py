@@ -19,6 +19,7 @@ from functools import lru_cache
 import requests
 from PIL import Image, ImageDraw, ImageFont
 from reservation_grid import parse_grid, load_grids
+import theme
 
 logging.basicConfig(level=logging.INFO, format='[%(levelname)s] %(message)s')
 log = logging.getLogger("group-sites")
@@ -219,12 +220,12 @@ def _load_font_from_paths(paths: Tuple[str, ...], size: int) -> Optional[ImageFo
 
 @lru_cache(maxsize=None)
 def load_font(size: int) -> ImageFont.ImageFont:
-    return _load_font_from_paths(FONT_PATHS, size) or ImageFont.load_default()
+    return theme.font(size)
 
 
 @lru_cache(maxsize=None)
 def load_font_bold(size: int) -> ImageFont.ImageFont:
-    return _load_font_from_paths(FONT_PATHS_BOLD, size) or load_font(size)
+    return theme.font(size, "bold")
 
 
 H1_SIZE = int(BASE_TITLE * TITLE_SCALE)
@@ -337,13 +338,7 @@ def parse_group_site_statuses(html: str, target_label: str) -> Dict[str, str]:
 
 
 def finalize_1bit(img: Image.Image) -> Image.Image:
-    if int(DITHER):
-        bw = img.convert("1")
-    else:
-        bw = img.convert("1", dither=Image.NONE)
-    if bw.size != (800,480):
-        bw = bw.resize((800,480))
-    return bw
+    return theme.finalize(img, (RES_W, RES_H))
 
 
 def _fit_text(draw: ImageDraw.ImageDraw, font: ImageFont.ImageFont, text: str, max_w: int) -> str:
@@ -366,40 +361,16 @@ def draw_footer(
     advisories: Iterable[str],
     advisory_error: Optional[str] = None,
 ):
-    y0 = RES_H - SAFE_BOTTOM - FOOTER_H
-    y1 = RES_H - SAFE_BOTTOM
-    draw.rectangle([SAFE_LEFT, y0, RES_W - SAFE_RIGHT, y1], fill=255)
-
-    draw.line((SAFE_LEFT, y0, RES_W - SAFE_RIGHT, y0), fill=0, width=1)
-
-    font = H2()
-    baseline = y0 + max(2, (FOOTER_H - font.size)//2)
-    safe_w = (RES_W - SAFE_RIGHT) - SAFE_LEFT
-
     timestamp_text = ""
     if pulled_utc:
         timestamp = pulled_utc.astimezone(LOCAL_TZ).strftime(FOOTER_TIME_FORMAT)
         timestamp_text = f"{FOOTER_PREFIX} {timestamp}".strip() if FOOTER_PREFIX else timestamp
     elif FOOTER_PREFIX:
         timestamp_text = f"{FOOTER_PREFIX} pending".strip()
-
-    if advisory_error:
-        advisory_body = "Error"
-    else:
-        advisory_body = " | ".join(advisories) if advisories else "None"
-    advisory_text = f"NWS Advisories: {advisory_body}".strip()
-
-    timestamp_text = _fit_text(draw, font, timestamp_text, safe_w)
-    remaining = max(0, safe_w - draw.textlength(timestamp_text, font=font) - 12)
-    advisory_text = _fit_text(draw, font, advisory_text, remaining)
-
-    if timestamp_text:
-        draw.text((SAFE_LEFT, baseline), timestamp_text, font=font, fill=0)
-
-    if advisory_text:
-        text_w = draw.textlength(advisory_text, font=font)
-        right_x = RES_W - SAFE_RIGHT - text_w
-        draw.text((right_x, baseline), advisory_text, font=font, fill=0)
+    theme.draw_footer(draw, width=RES_W, height=RES_H, left_text=timestamp_text,
+                      advisories=list(advisories or []), advisory_error=bool(advisory_error),
+                      safe_left=SAFE_LEFT, safe_right=SAFE_RIGHT,
+                      safe_bottom=SAFE_BOTTOM, footer_h=FOOTER_H)
 
 
 def _draw_status_column(
@@ -426,34 +397,36 @@ def _draw_status_column(
             continue
         status = row[status_index]
         label_display = display_label(label)
+        status_face = theme.font(getattr(font, "size", BASE_BODY), "semibold")
+        status_fill = theme.status_color(status)
         if align_status and status_x is not None:
-            draw.text((label_x, y), f"{label_display}:", font=font, fill=0)
-            draw.text((status_x, y), status, font=font, fill=0)
+            draw.text((label_x, y), f"{label_display}:", font=font, fill=theme.BLACK)
+            draw.text((status_x, y), status, font=status_face, fill=status_fill)
         else:
-            draw.text((label_x, y), f"{label_display}: {status}", font=font, fill=0)
+            prefix = f"{label_display}: "
+            draw.text((label_x, y), prefix, font=font, fill=theme.BLACK)
+            draw.text((label_x + draw.textlength(prefix, font=font), y), status,
+                      font=status_face, fill=status_fill)
         y += line_height
     return y
 
 
 def render_image(today_html: Optional[str], advisories: Iterable[str]) -> bytes:
-    img = Image.new("L", (RES_W, RES_H), 255)
-    d = ImageDraw.Draw(img)
+    img = theme.new_canvas(RES_W, RES_H)
+    d = theme.drawer(img)
 
     x0, y = SAFE_LEFT, SAFE_TOP
     x1 = RES_W - SAFE_RIGHT
     safe_w = x1 - x0
 
-    tfont = H1()
-    tw = d.textlength(TITLE, font=tfont)
-    d.text((x0 + (safe_w - tw)//2, y), TITLE, font=tfont, fill=0)
-    y += int(tfont.size * 1.15)
+    y = theme.draw_header(d, RES_W, TITLE, safe_left=SAFE_LEFT, safe_right=SAFE_RIGHT,
+                          title_size=H1_SIZE - 3)
 
     if SUBTITLE:
-        d.text((x0, y), SUBTITLE, font=H2(), fill=0)
+        d.text((x0, y), SUBTITLE, font=H2(), fill=theme.BLACK)
         y += int(H2().size * 1.2)
 
-    d.line([(x0, y), (x1, y)], fill=0, width=1)
-    body_start_y = y + 8
+    body_start_y = y
 
     footer_top = RES_H - SAFE_BOTTOM - FOOTER_H
     center_line_end = max(body_start_y, footer_top - 15)
@@ -463,7 +436,7 @@ def render_image(today_html: Optional[str], advisories: Iterable[str]) -> bytes:
     left_x0, left_x1   = x0,         mid_x - gutter
     right_x0, right_x1 = mid_x + gutter, x1
 
-    d.line([(mid_x, body_start_y), (mid_x, center_line_end)], fill=0, width=1)
+    d.line([(mid_x, body_start_y), (mid_x, center_line_end)], fill=theme.BLUE, width=1)
 
     now = datetime.now(LOCAL_TZ)
     today_label = _day_label(now)
@@ -534,16 +507,16 @@ def render_image(today_html: Optional[str], advisories: Iterable[str]) -> bytes:
 
     body_font_size = getattr(body_font, "size", BASE_BODY)
     heading_size = max(body_font_size, int(body_font_size * 1.2))
-    heading_font = BODY_BOLD(heading_size)
+    heading_font = theme.font(heading_size, "serif")
     heading_line_h = max(line_h, int(heading_size * LINE_SPACING))
 
     max_bottom = footer_top - 4
     y_left = body_start_y
     y_right = body_start_y
 
-    d.text((left_x0, y_left),  f"Today ({today_label})",    font=heading_font, fill=0); y_left  += heading_line_h
+    d.text((left_x0, y_left),  f"Today ({today_label})",    font=heading_font, fill=theme.BLUE); y_left  += heading_line_h
     y_left += line_h
-    d.text((right_x0, y_right), f"Tomorrow ({tomorrow_label})", font=heading_font, fill=0); y_right += heading_line_h
+    d.text((right_x0, y_right), f"Tomorrow ({tomorrow_label})", font=heading_font, fill=theme.BLUE); y_right += heading_line_h
     y_right += line_h
 
     if rows:
@@ -619,7 +592,7 @@ def render_image(today_html: Optional[str], advisories: Iterable[str]) -> bytes:
     draw_footer(d, _last_fetched_utc, advisories, _last_advisories_error)
 
     out = io.BytesIO()
-    finalize_1bit(img).save(out, format="PNG", optimize=True)
+    finalize_1bit(img).save(out, format="PNG")
     return out.getvalue()
 
 

@@ -28,7 +28,9 @@ class AdvisoryTests(unittest.TestCase):
         for word in alert['description'].split():
             self.assertIn(word, drawn)
         self.assertIn(alert['instruction'], drawn)
-        self.assertIn('Affected area: Santa Cruz Mountains', drawn)
+        # Field labels are drawn (in colour) separately from their values.
+        self.assertIn('Affected area: ', drawn)
+        self.assertIn('Santa Cruz Mountains', drawn)
         self.assertEqual({p.size for p in pages}, {(800, 480)})
         self.assertIn(f'Page {len(pages)}/{len(pages)}', drawn)
 
