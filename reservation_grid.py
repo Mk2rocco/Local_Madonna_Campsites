@@ -74,6 +74,12 @@ def load_grids(url, params, *, timeout, headers):
     tables = []
     for reservation_type in ("camping", "day_use"):
         query = dict(params, reservation_type=reservation_type)
+        start = params.get("StartDate")
+        if reservation_type == "day_use" and start:
+            # The picnic grid ignores StartDate and always shows today's column;
+            # it only honors the arrival-date range its own links use.
+            query.setdefault("first_arrive_date", start)
+            query.setdefault("last_arrive_date", start)
         response = requests.get(url, params=query, timeout=timeout, headers=headers)
         response.raise_for_status()
         soup = BeautifulSoup(response.text, "html.parser")
