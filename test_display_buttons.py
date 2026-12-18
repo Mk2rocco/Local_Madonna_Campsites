@@ -64,7 +64,7 @@ class DisplayButtonTests(unittest.TestCase):
                             render_all_pngs=Mock(return_value={'madonna': image(0), 'group': image(150)})):
             with patch('local_madonna_sites.threading.Thread'):
                 display.run_inky_display(loop=True)
-        shown = [c.args[0].getpixel((0, 0))[0] for c in inky.set_image.call_args_list]
+        shown = [c.args[0].convert('RGB').getpixel((0, 0))[0] for c in inky.set_image.call_args_list]
         self.assertEqual(shown, [0, 50, 100, 50, 150, 0])
         program.pages.assert_called_once_with(width=800, height=480)
 

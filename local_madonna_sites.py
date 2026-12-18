@@ -33,6 +33,7 @@ from typing import Dict, List, Optional
 import requests
 from PIL import Image, ImageDraw, ImageFont
 from reservation_grid import parse_grid
+import theme
 # These renderers are also available as stand-alone modules, but we keep
 # light-weight wrappers here so a single process can generate and cache all
 # three PNGs without bouncing between multiple entry points.
@@ -198,13 +199,7 @@ FONT_PATHS = [
 ]
 
 def load_font(size: int):
-    for p in FONT_PATHS:
-        if os.path.exists(p):
-            try:
-                return ImageFont.truetype(p, size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
+    return theme.font(size)
 
 def H1():
     return load_font(int(BASE_TITLE * TITLE_SCALE))
@@ -342,14 +337,7 @@ def wrap_list(draw: ImageDraw.ImageDraw, font: ImageFont.ImageFont,
     return lines
 
 def finalize_1bit(img: Image.Image) -> Image.Image:
-    target = (RES_W, RES_H)
-    if int(DITHER):
-        bw = img.convert("1")
-    else:
-        bw = img.convert("1", dither=Image.NONE)
-    if bw.size != target:
-        bw = bw.resize(target)
-    return bw
+    return theme.finalize(img, (RES_W, RES_H))
 
 def _fit_text(draw: ImageDraw.ImageDraw, font: ImageFont.ImageFont, text: str, max_w: int) -> str:
     if max_w <= 0:
@@ -365,37 +353,14 @@ def _fit_text(draw: ImageDraw.ImageDraw, font: ImageFont.ImageFont, text: str, m
     return (text + ellipsis) if text else ""
 
 def draw_footer(draw: ImageDraw.ImageDraw, pulled_utc: Optional[datetime], advisories: List[str]):
-    """Footer with timestamp on the left and labeled NWS advisories on the right."""
-    y0 = RES_H - SAFE_BOTTOM - FOOTER_H
-    y1 = RES_H - SAFE_BOTTOM
-    draw.rectangle([SAFE_LEFT, y0, RES_W - SAFE_RIGHT, y1], fill=255)
-
-    # Divider line above the footer block
-    draw.line((SAFE_LEFT, y0, RES_W - SAFE_RIGHT, y0), fill=0, width=1)
-
-    font = H2()
-    baseline = y0 + max(2, (FOOTER_H - font.size)//2)
-    safe_w = (RES_W - SAFE_RIGHT) - SAFE_LEFT
-
+    """Footer with timestamp on the left and NWS advisories (red when active) on the right."""
     timestamp_text = ""
     if pulled_utc:
         timestamp = pulled_utc.astimezone(LOCAL_TZ).strftime(FOOTER_TIME_FORMAT)
         timestamp_text = f"{FOOTER_PREFIX} {timestamp}".strip() if FOOTER_PREFIX else timestamp
-
-    advisory_body = " | ".join(advisories) if advisories else "None"
-    advisory_text = f"NWS Advisories: {advisory_body}".strip()
-
-    timestamp_text = _fit_text(draw, font, timestamp_text, safe_w)
-    remaining = max(0, safe_w - draw.textlength(timestamp_text, font=font) - 12)
-    advisory_text = _fit_text(draw, font, advisory_text, remaining)
-
-    if timestamp_text:
-        draw.text((SAFE_LEFT, baseline), timestamp_text, font=font, fill=0)
-
-    if advisory_text:
-        text_w = draw.textlength(advisory_text, font=font)
-        right_x = RES_W - SAFE_RIGHT - text_w
-        draw.text((right_x, baseline), advisory_text, font=font, fill=0)
+    theme.draw_footer(draw, width=RES_W, height=RES_H, left_text=timestamp_text,
+                      advisories=advisories, safe_left=SAFE_LEFT, safe_right=SAFE_RIGHT,
+                      safe_bottom=SAFE_BOTTOM, footer_h=FOOTER_H)
 
 # ---------- Render ----------
 def _determine_display_state(total_vacant: int, total_reserved: int, total_closed: int) -> tuple[str, str]:
@@ -413,8 +378,8 @@ def _determine_display_state(total_vacant: int, total_reserved: int, total_close
     return "reserved", TITLE_RESERVED
 
 def generate_image(today_html: Optional[str], advisories: List[str]) -> Image.Image:
-    img = Image.new("L", (RES_W, RES_H), 255)
-    d = ImageDraw.Draw(img)
+    img = theme.new_canvas(RES_W, RES_H)
+    d = theme.drawer(img)
 
     x0, y = SAFE_LEFT, SAFE_TOP
     x1 = RES_W - SAFE_RIGHT
@@ -437,25 +402,15 @@ def generate_image(today_html: Optional[str], advisories: List[str]) -> Image.Im
     )
 
     # Header
-    title_counts = ""
-    if total_reservable > 0:
-        title_counts = f" - {total_reserved}/{total_reservable}"
-
-    tfont = H1()
-    if TITLE_ALIGN == "left":
-        d.text((x0, y), title_text + title_counts, font=tfont, fill=0)
-    else:
-        tw = d.textlength(title_text + title_counts, font=tfont)
-        d.text((x0 + (safe_w - tw)//2, y), title_text + title_counts, font=tfont, fill=0)
-    y += int(tfont.size * 1.15)
+    title_detail = f"{total_reserved}/{total_reservable} reserved" if total_reservable > 0 else ""
+    y = theme.draw_header(d, RES_W, title_text, detail=title_detail,
+                          safe_left=SAFE_LEFT, safe_right=SAFE_RIGHT,
+                          title_size=int(BASE_TITLE * TITLE_SCALE) - 3)
 
     if SUBTITLE:
         subtitle_font = H2()
-        d.text((x0, y), SUBTITLE, font=subtitle_font, fill=0)
+        d.text((x0, y), SUBTITLE, font=subtitle_font, fill=theme.BLACK)
         y += int(subtitle_font.size * 1.2)
-
-    d.line([(x0, y), (x1, y)], fill=0, width=1)
-    y += 8
 
     body = BODY()
     line_h = int(body.size * LINE_SPACING)
@@ -474,7 +429,7 @@ def generate_image(today_html: Optional[str], advisories: List[str]) -> Image.Im
         else:
             txt = "No vacant campsites"
         tw = d.textlength(txt, font=H1())
-        d.text((x0 + (safe_w - tw)//2, y + 20), txt, font=H1(), fill=0)
+        d.text((x0 + (safe_w - tw)//2, y + 20), txt, font=H1(), fill=theme.BLUE)
     else:
         for key in sorted(GROUP_NAMES):
             gname = GROUP_NAMES[key]
@@ -485,13 +440,15 @@ def generate_image(today_html: Optional[str], advisories: List[str]) -> Image.Im
             if y + line_h > max_bottom:
                 d.text((x0, max_bottom - line_h), "...", font=body, fill=0)
                 break
-            d.text((x0, y), gname, font=body, fill=0)
+            count = None if all_closed else len(items)
+            theme.section_header(d, (x0, y), gname, size=body.size + 1, count=count)
             y += line_h
 
             if all_closed:
                 if y + line_h > max_bottom:
                     break
-                d.text((x0 + NUM_INDENT, y), "Closed", font=body, fill=0)
+                d.text((x0 + NUM_INDENT, y), "Closed", font=theme.font(body.size, "semibold"),
+                       fill=theme.RED)
                 y += line_h
             elif items:
                 max_w = max(10, safe_w - NUM_INDENT)
@@ -516,7 +473,7 @@ def generate_image(today_html: Optional[str], advisories: List[str]) -> Image.Im
 
 def _image_to_png_bytes(img: Image.Image) -> bytes:
     out = io.BytesIO()
-    finalize_1bit(img).save(out, format="PNG", optimize=True)
+    finalize_1bit(img).save(out, format="PNG")
     return out.getvalue()
 
 
@@ -566,7 +523,8 @@ def render_cached(force: bool = False, output: str = "bytes"):
 
     html = fetch_html(datetime.now(LOCAL_TZ))
     advisories = fetch_weather_advisories()
-    pil_image = generate_image(html, advisories)
+    # Snap to the panel's inks up front so the Inky driver has nothing to dither.
+    pil_image = finalize_1bit(generate_image(html, advisories)).convert("RGB")
     png_bytes = _image_to_png_bytes(pil_image)
     new_hash = hashlib.sha256(png_bytes).hexdigest()
 
@@ -660,7 +618,9 @@ def prepare_inky_image(pil_image: Image.Image, inky_display) -> Image.Image:
         if img.size != (target_width, target_height):
             img = img.resize((target_width, target_height), resample)
 
-    return img
+    # Themed screens only use the panel's six inks; hand them over as a
+    # six-colour palette image so the driver shows them without dithering.
+    return theme.to_panel(img) or img
 
 
 def _apply_inky_border(inky_display):

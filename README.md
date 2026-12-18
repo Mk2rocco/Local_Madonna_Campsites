@@ -117,6 +117,7 @@ Pi build:
 | `INKY_SATURATION` | Passed to `inky.set_image(..., saturation=…)` | `0.7` |
 | `INKY_ROTATE` | Rotate 0 or 180 degrees before sending to the panel | `0` |
 | `INKY_BORDER` | Border colour (`white`, `black`, etc.) or `none` | `white` |
+| `COLOR_MODE` | `spectra` for the colour theme, `mono` for the original 1-bit output (TRMNL) | `spectra` |
 
 The networking and layout related environment variables from the TRMNL build
 (`SAFE_LEFT`, `TITLE`, etc.) are also supported.
@@ -124,6 +125,21 @@ The networking and layout related environment variables from the TRMNL build
 > **Note:** When you run with `RUN_MODE=inky`, `inky_once`, or `once`, the Flask
 > dependency is not needed—the script talks directly to the display or writes a
 > PNG and exits.
+
+## Colour theme
+
+Every screen shares `theme.py`, styled after the
+[Santa Clara County Parks website](https://parks.santaclaracounty.gov): a navy
+band with a white Lora serif title, a green accent line, blue Lora headings and
+Open Sans body text (both fonts are bundled in `fonts/` under the SIL Open Font
+License). Vacant shows in green, Closed in red, and the NWS area in the bottom
+right turns into a red badge whenever an advisory is active (yellow if the NWS
+check failed).
+
+The Spectra panel can only show six inks, so the theme draws with the exact
+colours the Inky driver uses at `INKY_SATURATION` and turns off text smoothing.
+That way the driver has nothing to dither and colour areas stay solid. If you
+change `INKY_SATURATION`, the theme follows it automatically.
 
 ## Usage
 

@@ -23,6 +23,7 @@ import requests
 from PIL import Image, ImageDraw, ImageFont
 from bs4 import BeautifulSoup
 from reservation_grid import parse_grid, load_grids
+import theme
 
 logging.basicConfig(level=logging.INFO, format='[%(levelname)s] %(message)s')
 log = logging.getLogger("uvas-canyon")
@@ -159,12 +160,12 @@ def _load_font_from_paths(paths: Tuple[str, ...], size: int) -> Optional[ImageFo
 
 @lru_cache(maxsize=None)
 def load_font(size: int) -> ImageFont.ImageFont:
-    return _load_font_from_paths(FONT_PATHS, size) or ImageFont.load_default()
+    return theme.font(size)
 
 
 @lru_cache(maxsize=None)
 def load_font_bold(size: int) -> ImageFont.ImageFont:
-    return _load_font_from_paths(FONT_PATHS_BOLD, size) or load_font(size)
+    return theme.font(size, "bold")
 
 
 H1_SIZE = int(BASE_TITLE * TITLE_SCALE)
@@ -183,7 +184,7 @@ def BODY():
 
 
 def COLUMN_HEADER_FONT():
-    return load_font_bold(BASE_COLUMN_HEADER)
+    return theme.font(BASE_COLUMN_HEADER, "serif")
 
 
 BASE_URL = "https://gooutsideandplay.org"
@@ -439,13 +440,7 @@ def wrap_list(draw: ImageDraw.ImageDraw, font: ImageFont.ImageFont,
 
 
 def finalize_1bit(img: Image.Image) -> Image.Image:
-    if int(DITHER):
-        bw = img.convert("1")
-    else:
-        bw = img.convert("1", dither=Image.NONE)
-    if bw.size != (800,480):
-        bw = bw.resize((800,480))
-    return bw
+    return theme.finalize(img, (RES_W, RES_H))
 
 
 def _fit_text(draw: ImageDraw.ImageDraw, font: ImageFont.ImageFont, text: str, max_w: int) -> str:
@@ -463,35 +458,13 @@ def _fit_text(draw: ImageDraw.ImageDraw, font: ImageFont.ImageFont, text: str, m
 
 
 def draw_footer(draw: ImageDraw.ImageDraw, pulled_utc: Optional[datetime], advisories: List[str]):
-    y0 = RES_H - SAFE_BOTTOM - FOOTER_H
-    y1 = RES_H - SAFE_BOTTOM
-    draw.rectangle([SAFE_LEFT, y0, RES_W - SAFE_RIGHT, y1], fill=255)
-
-    draw.line((SAFE_LEFT, y0, RES_W - SAFE_RIGHT, y0), fill=0, width=1)
-
-    font = H2()
-    baseline = y0 + max(2, (FOOTER_H - font.size)//2)
-    safe_w = (RES_W - SAFE_RIGHT) - SAFE_LEFT
-
     timestamp_text = ""
     if pulled_utc:
         timestamp = pulled_utc.astimezone(LOCAL_TZ).strftime(FOOTER_TIME_FORMAT)
         timestamp_text = f"{FOOTER_PREFIX} {timestamp}".strip() if FOOTER_PREFIX else timestamp
-
-    advisory_body = " | ".join(advisories) if advisories else "None"
-    advisory_text = f"NWS Advisories: {advisory_body}".strip()
-
-    timestamp_text = _fit_text(draw, font, timestamp_text, safe_w)
-    remaining = max(0, safe_w - draw.textlength(timestamp_text, font=font) - 12)
-    advisory_text = _fit_text(draw, font, advisory_text, remaining)
-
-    if timestamp_text:
-        draw.text((SAFE_LEFT, baseline), timestamp_text, font=font, fill=0)
-
-    if advisory_text:
-        text_w = draw.textlength(advisory_text, font=font)
-        right_x = RES_W - SAFE_RIGHT - text_w
-        draw.text((right_x, baseline), advisory_text, font=font, fill=0)
+    theme.draw_footer(draw, width=RES_W, height=RES_H, left_text=timestamp_text,
+                      advisories=advisories, safe_left=SAFE_LEFT, safe_right=SAFE_RIGHT,
+                      safe_bottom=SAFE_BOTTOM, footer_h=FOOTER_H)
 
 
 def render_image(
@@ -503,8 +476,8 @@ def render_image(
     tomorrow_html: Optional[str] = None,
     day_use_remaining_tomorrow: Optional[int] = None,
 ) -> bytes:
-    img = Image.new("L", (RES_W, RES_H), 255)
-    d = ImageDraw.Draw(img)
+    img = theme.new_canvas(RES_W, RES_H)
+    d = theme.drawer(img)
 
     x0, y = SAFE_LEFT, SAFE_TOP
     x1 = RES_W - SAFE_RIGHT
@@ -561,26 +534,14 @@ def render_image(
         else:
             title_text = TITLE_RESERVED
 
-    title_counts = ""
-    if total_reservable > 0:
-        title_counts = f" - {total_reserved}/{total_reservable}"
-
-    tfont = H1()
-    title_render = title_text + title_counts
-    if TITLE_ALIGN == "left":
-        d.text((x0, y), title_render, font=tfont, fill=0)
-    else:
-        tw = d.textlength(title_render, font=tfont)
-        d.text((x0 + (safe_w - tw)//2, y), title_render, font=tfont, fill=0)
-    y += int(tfont.size * 1.15)
+    title_detail = f"{total_reserved}/{total_reservable} reserved" if total_reservable > 0 else ""
+    y = theme.draw_header(d, RES_W, title_text, detail=title_detail,
+                          safe_left=SAFE_LEFT, safe_right=SAFE_RIGHT, title_size=H1_SIZE - 3)
 
     if SUBTITLE:
         subtitle_font = H2()
-        d.text((x0, y), SUBTITLE, font=subtitle_font, fill=0)
+        d.text((x0, y), SUBTITLE, font=subtitle_font, fill=theme.BLACK)
         y += int(subtitle_font.size * 1.2)
-
-    d.line([(x0, y), (x1, y)], fill=0, width=1)
-    y += 8
 
     body = BODY()
     line_h = int(body.size * LINE_SPACING)
@@ -602,7 +563,7 @@ def render_image(
     if total_sites == 0:
         txt = "No campsites found"
         tw = d.textlength(txt, font=H1())
-        d.text((x0 + (safe_w - tw)//2, y + 20), txt, font=H1(), fill=0)
+        d.text((x0 + (safe_w - tw)//2, y + 20), txt, font=H1(), fill=theme.BLACK)
         y += line_h * 2
     else:
         for title, items, mode in sections:
@@ -610,8 +571,8 @@ def render_image(
                 d.text((x0, max_bottom - header_line_h), "...", font=header_font, fill=0)
                 break
 
-            header = title if mode == "value" else f"{title} ({len(items)})"
-            d.text((x0, y), header, font=header_font, fill=0)
+            theme.section_header(d, (x0, y), title, size=header_font.size,
+                                 count=None if mode == "value" else len(items))
             y += header_line_h
 
             if not items:
@@ -667,9 +628,9 @@ def render_image(
 
     y = y_primary_end
     if y + 4 < max_bottom:
-        y += 4
-        d.line([(x0, y), (x1, y)], fill=0, width=1)
-        y += 8
+        y += 2
+        theme.rule(d, x0, x1, y)
+        y += 10
 
     column_top = y
     column_header_font = header_font
@@ -687,7 +648,7 @@ def render_image(
         header_width = d.textlength(header_render, font=column_header_font)
         header_x = x_col + max(0, (column_width - header_width) // 2)
         if header_render:
-            d.text((header_x, y_col), header_render, font=column_header_font, fill=0)
+            d.text((header_x, y_col), header_render, font=column_header_font, fill=theme.BLUE)
         y_col += max(line_h, column_header_line_h)
 
         if not rows:
@@ -700,11 +661,20 @@ def render_image(
                 d.text((ellipsis_x, max_bottom - line_h), "...", font=body, fill=0)
                 y_col = max_bottom
                 break
-            row_render = _fit_text(d, body, row, column_width)
-            row_width = d.textlength(row_render, font=body) if row_render else 0
+            row_render = _fit_text(d, body, row, column_width - 6)
+            row_width = d.textlength(row_render, font=body) + 4 if row_render else 0
             row_x = x_col + max(0, (column_width - row_width) // 2)
             if row_render:
-                d.text((row_x, y_col), row_render, font=body, fill=0)
+                label, sep, value = row_render.rpartition(": ")
+                if sep and not row_render.endswith("…"):
+                    prefix = label + sep
+                    d.text((row_x, y_col), prefix, font=body, fill=theme.BLACK)
+                    is_count = label.startswith("Day Use")
+                    d.text((row_x + d.textlength(prefix, font=body), y_col), value,
+                           font=theme.font(body.size, "semibold"),
+                           fill=theme.BLUE if is_count else theme.status_color(value))
+                else:
+                    d.text((row_x, y_col), row_render, font=body, fill=theme.BLACK)
             y_col += line_h
 
         column_bottoms.append(y_col)
@@ -713,14 +683,14 @@ def render_image(
     divider_y0 = max(SAFE_TOP, column_top - 2)
     divider_y1 = min(max_bottom, max(column_bottoms, default=column_top))
     if divider_y1 > divider_y0:
-        d.line([(divider_x, divider_y0), (divider_x, divider_y1)], fill=0, width=1)
+        d.line([(divider_x, divider_y0), (divider_x, divider_y1)], fill=theme.BLUE, width=1)
 
     y = max(column_bottoms, default=y) + GROUP_SPACING
 
     draw_footer(d, _last_fetched_utc, advisories)
 
     out = io.BytesIO()
-    finalize_1bit(img).save(out, format="PNG", optimize=True)
+    finalize_1bit(img).save(out, format="PNG")
     return out.getvalue()
 
 

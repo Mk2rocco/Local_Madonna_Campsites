@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 import requests
 from PIL import Image, ImageDraw, ImageFont
 
+import theme
+
 log = logging.getLogger(__name__)
 REFRESH_SECONDS = 2 * 60 * 60
 LAT = float(os.getenv('NWS_LAT', '37.01144811108972'))
@@ -25,13 +27,7 @@ except Exception:
 
 
 def font(size, bold=False):
-    name = 'DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf'
-    for path in [f'/usr/share/fonts/truetype/dejavu/{name}', '/Library/Fonts/Arial.ttf']:
-        try:
-            return ImageFont.truetype(path, size)
-        except OSError:
-            pass
-    return ImageFont.load_default()
+    return theme.font(size, 'bold' if bold else 'regular')
 
 
 def wrap_text(text, draw, face, width):
@@ -90,16 +86,15 @@ def advisory_text(alert):
 def render_pages(alerts, *, fetched_at=None, error=None, width=800, height=480):
     """Render every line across as many full-size pages as necessary."""
     body = font(16)
-    title = font(24, bold=True)
-    footer = font(13)
+    footer = font(14)
     margin = 24
     content_width = width - 2 * margin
     line_height = max(20, body.getbbox('Ag')[3] - body.getbbox('Ag')[1] + 5)
     banner = 'Last successful data shown; NWS refresh failed.' if error and fetched_at else 'NWS request failed; current conditions unknown.'
-    top = 92 if error else 62
+    top = theme.HEADER_H + theme.ACCENT_H + (42 if error else 12)
     bottom = height - 48
     capacity = max(1, (bottom - top) // line_height)
-    draw = ImageDraw.Draw(Image.new('L', (width, height), 255))
+    draw = theme.drawer(Image.new('L', (width, height), 255))
     if alerts:
         texts = [advisory_text(alert) for alert in alerts]
     elif error:
@@ -112,24 +107,48 @@ def render_pages(alerts, *, fetched_at=None, error=None, width=800, height=480):
         chunks.extend(lines[i:i + capacity] for i in range(0, len(lines), capacity))
     pages = []
     checked = fetched_at.astimezone(LOCAL_TZ).strftime('%b %d %I:%M %p %Z') if fetched_at else 'Unavailable'
+    headings = {(alert.get('event') or 'NWS advisory') for alert in alerts or []}
+    section_labels = ('Details:', 'Instructions:')
     for index, lines in enumerate(chunks):
-        image = Image.new('RGB', (width, height), 'white')
-        d = ImageDraw.Draw(image)
-        d.text((margin, 12), 'NWS Advisories - Mount Madonna', font=title, fill='black')
-        d.line((margin, 48, width - margin, 48), fill='black')
+        image = theme.new_canvas(width, height)
+        d = theme.drawer(image)
+        theme.draw_header(d, width, 'NWS Advisories - Mount Madonna',
+                          detail=f'{len(alerts)} active' if alerts else '',
+                          safe_left=margin, safe_right=margin)
+        if alerts:
+            # Same signal as the footer badge on the park screens.
+            d.rectangle([0, theme.HEADER_H, width, theme.HEADER_H + theme.ACCENT_H - 1], fill=theme.RED)
         if error:
             # Short status banner; full API errors remain in logs.
-            d.text((margin, 57), banner, font=footer, fill='black')
+            band_y = theme.HEADER_H + theme.ACCENT_H + 6
+            d.rounded_rectangle([margin, band_y, width - margin, band_y + 28], radius=6, fill=theme.YELLOW)
+            d.text((margin + 10, band_y + 14), banner, font=font(15, bold=True), fill=theme.BLACK, anchor='lm')
         y = top
         for line in lines:
-            d.text((margin, y), line, font=body, fill='black')
+            if line in headings:
+                d.text((margin, y), line, font=theme.font(20, 'serif'), fill=theme.RED)
+            elif line in section_labels:
+                d.text((margin, y), line, font=font(16, bold=True), fill=theme.BLUE)
+            else:
+                label, sep, rest = line.partition(': ')
+                if sep and label in _FIELD_LABELS:
+                    d.text((margin, y), label + sep, font=font(16, bold=True), fill=theme.BLUE)
+                    d.text((margin + d.textlength(label + sep, font=font(16, bold=True)), y), rest,
+                           font=body, fill=theme.BLACK)
+                else:
+                    d.text((margin, y), line, font=body, fill=theme.BLACK)
             y += line_height
-        d.line((margin, height - 43, width - margin, height - 43), fill='black')
-        d.text((margin, height - 35), f'Checked: {checked}', font=footer, fill='black')
+        theme.rule(d, margin, width - margin, height - 43)
+        d.text((margin, height - 35), f'Checked: {checked}', font=footer, fill=theme.BLACK)
         navigation = f'Page {index + 1}/{len(chunks)} | D: next page'
-        d.text((width - margin - d.textlength(navigation, font=footer), height - 35), navigation, font=footer, fill='black')
-        pages.append(image)
+        d.text((width - margin - d.textlength(navigation, font=footer), height - 35), navigation,
+               font=footer, fill=theme.BLUE)
+        pages.append(theme.finalize(image, (width, height)))
     return pages
+
+
+_FIELD_LABELS = {'Headline', 'Severity', 'Urgency', 'Certainty', 'Affected area',
+                 'Effective', 'Starts', 'Ends', 'Expires'}
 
 
 class AdvisoryProgram:
